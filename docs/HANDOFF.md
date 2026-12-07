@@ -2,6 +2,34 @@
 
 > Read this first when starting a new session. Full design lives in [DESIGN.md](./DESIGN.md).
 
+**This session:** walk-up first impression for Genesis Plaza.
+
+The floor GLB's center quad is white, and the ~25k paint cells only exist
+after server sync (300 spawns/frame). People approaching saw that white
+quad; crossing the boundary then hit the Explorer loading screen and, after
+it, a full-screen poster.
+
+What shipped (same code for World and Genesis; `swap-scene.mjs` untouched):
+
+- `assets/images/canvas-preview.png` (1024²) on one plane, also authored in
+  `main.composite` as "Canvas Preview" so it renders from the initial scene
+  state before `main()`. `src/client/canvasPreview.ts` adopts that plane and
+  fades it out once hydration + grey-fill have finished. The 300/frame
+  ceiling is unchanged. The old full-screen splash no longer draws; it only
+  keeps the HUD hidden until the fade ends.
+- `scripts/bake-canvas-preview.mjs` (`npm run preview:bake`) rebuilds that
+  PNG from a server snapshot. https textures are allowed, http is not, and
+  Discord snapshot URLs expire, so the bundled file is the walk-up picture.
+- Walk-on arrivals (more than 48m from the center pad) are not teleported
+  to center and do not get the overhead welcome. Portal spawns still do.
+
+The Explorer loading screen itself cannot be turned off. Keeping the new
+files small is the lever for it finishing before someone reaches the edge.
+
+Previous session log preserved below.
+
+---
+
 **Repo:** https://github.com/iillee/scenes/dcl-place (origin: `iillee/dcl-place`)
 **Branch:** `main` (all work merged)
 **This session:** 🌐 **Dual-deploy setup — same code, second realm at Genesis estate `-9,-91`..`10,-72`.**

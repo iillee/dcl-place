@@ -461,20 +461,34 @@ const spawnQueue: string[] = []
 const SPAWN_PER_FRAME = 300
 
 /**
- * Boot the canvas: spawn the floor GLB and enqueue every interior paint
- * cell for grey-fill. Draining is deferred until CRDT hydration finishes
- * (see drainSpawnQueue below).
+ * The floor GLB is part of the scene's initial state (main.composite) so
+ * it exists before main() runs. Spawn a copy only when that entity is
+ * missing, otherwise walkers get two stacked colliders.
  */
-export function spawnPaintCanvas(): void {
-	if (canvasSpawned) return
-	canvasSpawned = true
-
+function ensureFloorGlb(): void {
+	for (const [, gltf] of engine.getEntitiesWith(GltfContainer)) {
+		if (typeof gltf.src === 'string' && gltf.src.endsWith('tile_floor.glb')) return
+	}
 	const floor = engine.addEntity()
 	Transform.create(floor, { position: Vector3.create(0, 0, 0) })
 	GltfContainer.create(floor, {
 		src: 'assets/models/tile_floor.glb',
 		visibleMeshesCollisionMask: ColliderLayer.CL_PHYSICS,
 	})
+	console.log('[Place] floor GLB spawned from code (not in scene state)')
+}
+
+/**
+ * Boot the canvas: make sure the floor GLB exists and enqueue every
+ * interior paint cell for grey-fill. Draining is deferred until CRDT
+ * hydration finishes (see drainSpawnQueue below). The walk-up texture
+ * that hides this work lives in canvasPreview.ts.
+ */
+export function spawnPaintCanvas(): void {
+	if (canvasSpawned) return
+	canvasSpawned = true
+
+	ensureFloorGlb()
 
 	for (let tx = 0; tx < MAZE_GRID_WIDTH; tx++) {
 		for (let tz = 0; tz < MAZE_GRID_HEIGHT; tz++) {
@@ -486,7 +500,7 @@ export function spawnPaintCanvas(): void {
 			}
 		}
 	}
-	console.log(`[Place] floor GLB spawned; ${spawnQueue.length} cells queued for grey-fill (deferred to after hydration)`)
+	console.log(`[Place] ${spawnQueue.length} cells queued for grey-fill (deferred to after hydration)`)
 }
 
 /** Drain grey-fill queue — but ONLY after the CRDT applyQueue is empty

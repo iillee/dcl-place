@@ -10,6 +10,7 @@
     "scene:status": "node scripts/swap-scene.mjs status",
     "scene:world": "node scripts/swap-scene.mjs world",
     "scene:genesis": "node scripts/swap-scene.mjs genesis",
+    "preview:bake": "node scripts/bake-canvas-preview.mjs",
     "deploy:world": "node scripts/swap-scene.mjs world && npm run build:prod && sdk-commands deploy --skip-build",
     "deploy:genesis": "node scripts/swap-scene.mjs genesis && npm run build:prod && sdk-commands deploy --skip-build -t linker-server.decentraland.org --skip-validations true",
     "server-logs": "sdk-commands sdk-server-logs",

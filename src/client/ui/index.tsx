@@ -31,10 +31,8 @@ export function setupUi() {
 			helpPanelLayer,
 			leaderboardLayer,
 			colorPickerLayer,
-			// Splash must be last so it renders on top of every other layer.
-			// Gated on !isSpawningCanvas() && paintHydrated — lifts once the
-			// chunked cell spawn + CRDT hydration are both complete. Kept for
-			// desktop too so low-perf machines get the same clean load.
+			// Kept registered so isSplashActive still gates the other layers.
+			// The layer itself draws nothing; the walk-up plane is the cover.
 			loadingSplashLayer,
 		],
 	})

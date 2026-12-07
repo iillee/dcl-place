@@ -1,19 +1,19 @@
 /**
  * client/index.ts — client runtime orchestrator (solid-floor edition).
  *
- * Boots the client-side modules in a controlled order. The maze system
- * has been replaced by a single 320×320m floor GLB + deterministic
- * paint-cell spawn (see paint.ts::spawnPaintCanvas). No seed watcher,
- * no per-tile GLB fetches, no reveal cascade.
+ * Boots the client-side modules in a controlled order. The floor is one
+ * GLB. A preview plane covers its white center until the live paint
+ * cells have synced, then fades out (see canvasPreview.ts).
  */
 
 import { engine } from '@dcl/sdk/ecs'
 
 import { initAudio } from 'src/client/audio'
 import { initClientHandler } from 'src/client/clientHandler'
+import { spawnCanvasPreview, startCanvasPreviewReveal } from 'src/client/canvasPreview'
 import { initPaintNet, spawnPaintCanvas } from 'src/client/paint'
 import { initFeetPaint, initPaintHotkey } from 'src/client/placeInput'
-import { initPlayerNet } from 'src/client/player'
+import { enteredOnFoot, initPlayerNet } from 'src/client/player'
 import { setupUi } from 'src/client/ui'
 import { setupTopDownCamera } from 'src/client/topDownCamera'
 import { setupTouchControls } from 'src/client/touchControls'
@@ -27,10 +27,10 @@ import { isTopDownActive, toggleTopDownCamera } from 'src/client/topDownCamera'
 export async function setupClient(): Promise<void> {
 	initAudio()
 
-	// Spawn the floor GLB + all 25,600 paint cells in one deterministic
-	// pass. Synchronous — no CRDT wait, no reveal cascade. Runs before
-	// paint-net observers so cells are ready to recolor when the first
-	// PaintTile CRDT payload arrives.
+	// Cover the white floor first, then queue the live cells under it.
+	// The reveal system is registered after the paint drain so it sees
+	// the same frame's spawn progress.
+	spawnCanvasPreview()
 	spawnPaintCanvas()
 
 	// Composite-lever scrubber. main.composite carries a decorative lever
@@ -56,6 +56,7 @@ export async function setupClient(): Promise<void> {
 	setupTouchControls()
 
 	initPaintNet()
+	startCanvasPreviewReveal()
 	initPlayerNet()
 
 	initClientHandler()
@@ -73,6 +74,10 @@ export async function setupClient(): Promise<void> {
 		welcomeTimer += dt
 		if (welcomeTimer < WELCOME_DELAY) return
 		welcomeDone = true
+		// Walk-on visitors are already looking at the board from the path
+		// they came in on. Yanking them into the overhead camera is for
+		// people who spawned on the center pad (World portal / jump-in).
+		if (enteredOnFoot()) return
 		if (!isTopDownActive()) toggleTopDownCamera()
 		if (helpPanelLayer.visibility.isHidden) helpPanelLayer.show()
 	})
