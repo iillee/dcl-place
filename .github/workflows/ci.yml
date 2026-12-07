@@ -16,5 +16,7 @@ jobs:
           cache: npm
       - name: install dependencies
         run: npm ci
+      - name: webhook fallback stub
+        run: test -f src/server/webhookSecrets.ts || cp src/server/webhookSecrets.example.ts src/server/webhookSecrets.ts
       - name: npm run build
         run: npm run build
