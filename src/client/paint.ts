@@ -42,6 +42,8 @@ import {
 	MAZE_TILE_WORLD_METERS,
 	PAINT_CELL_SIZE_METERS,
 	PAINT_CELLS_PER_TILE_AXIS,
+	SCENE_WORLD_SIZE_X_METERS,
+	SCENE_WORLD_SIZE_Z_METERS,
 } from 'src/shared/settings'
 import { playClaimSfx } from 'src/client/audio'
 
@@ -204,7 +206,26 @@ const HYDRATION_SETTLE_MS = 2000
 let lastApplyActivityAtMs = 0
 let hydrationFullySettled = false
 
+/**
+ * Cell entities are the expensive part (tens of thousands of meshes).
+ * They stay unspawned until the avatar is actually standing inside the
+ * 20×20 estate. The floor and the white mask are already in the initial
+ * scene state, so they can show — including in the platform's distant
+ * LOD — without this work running. An all-zero player transform is the
+ * runtime's empty default, not a person on the corner.
+ */
+function playerIsInsideScene(): boolean {
+	const t = Transform.getOrNull(engine.PlayerEntity)
+	if (!t) return false
+	const { x, y, z } = t.position
+	if (x === 0 && y === 0 && z === 0) return false
+	return x >= 0 && z >= 0
+		&& x <= SCENE_WORLD_SIZE_X_METERS
+		&& z <= SCENE_WORLD_SIZE_Z_METERS
+}
+
 function drainApplyQueue(): void {
+	if (!playerIsInsideScene()) return
 	if (applyQueue.length === 0) return
 	const n = Math.min(APPLIES_PER_FRAME, applyQueue.length)
 	for (let i = 0; i < n; i++) {
@@ -461,20 +482,37 @@ const spawnQueue: string[] = []
 const SPAWN_PER_FRAME = 300
 
 /**
- * Boot the canvas: spawn the floor GLB and enqueue every interior paint
- * cell for grey-fill. Draining is deferred until CRDT hydration finishes
- * (see drainSpawnQueue below).
+ * The floor GLB is part of the scene's initial state (main.composite) so
+ * it exists before main() runs. Spawn a copy only when that entity is
+ * missing, otherwise walkers get two stacked colliders.
  */
-export function spawnPaintCanvas(): void {
-	if (canvasSpawned) return
-	canvasSpawned = true
-
+function ensureFloorGlb(): void {
+	for (const [, gltf] of engine.getEntitiesWith(GltfContainer)) {
+		if (typeof gltf.src === 'string' && gltf.src.endsWith('tile_floor.glb')) return
+	}
 	const floor = engine.addEntity()
 	Transform.create(floor, { position: Vector3.create(0, 0, 0) })
 	GltfContainer.create(floor, {
 		src: 'assets/models/tile_floor.glb',
 		visibleMeshesCollisionMask: ColliderLayer.CL_PHYSICS,
+		// No invisible-mesh collider pass. Asking for one on a file that
+		// has none has shown up as an intermittent load failure.
+		invisibleMeshesCollisionMask: 0,
 	})
+	console.log('[Place] floor GLB spawned from code (not in scene state)')
+}
+
+/**
+ * Boot the canvas: make sure the floor GLB exists and enqueue every
+ * interior paint cell for grey-fill. Draining is deferred until CRDT
+ * hydration finishes (see drainSpawnQueue below). The walk-up texture
+ * that hides this work lives in canvasPreview.ts.
+ */
+export function spawnPaintCanvas(): void {
+	if (canvasSpawned) return
+	canvasSpawned = true
+
+	ensureFloorGlb()
 
 	for (let tx = 0; tx < MAZE_GRID_WIDTH; tx++) {
 		for (let tz = 0; tz < MAZE_GRID_HEIGHT; tz++) {
@@ -486,13 +524,14 @@ export function spawnPaintCanvas(): void {
 			}
 		}
 	}
-	console.log(`[Place] floor GLB spawned; ${spawnQueue.length} cells queued for grey-fill (deferred to after hydration)`)
+	console.log(`[Place] ${spawnQueue.length} cells queued for grey-fill (deferred to after hydration)`)
 }
 
 /** Drain grey-fill queue — but ONLY after the CRDT applyQueue is empty
  *  AND paintHydrated has flipped. This prevents concurrent spawns from
  *  the two queues from breaching the 300/frame mobile allocation ceiling. */
 function drainSpawnQueue(): void {
+	if (!playerIsInsideScene()) return
 	if (spawnQueue.length === 0) return
 	// Gate: never spawn grey cells while CRDT applies are still draining
 	// (paints are higher priority; also we don't want their allocations

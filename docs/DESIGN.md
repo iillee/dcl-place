@@ -55,19 +55,26 @@ fall — the whole social drama of r/place, native to a 3D social world.
 | **SDK** | `@dcl/sdk@auth-server` (authoritative Multiplayer Server) |
 
 The scene is a single `assets/models/tile_floor.glb` at world origin —
-one draw call for the entire canvas floor. Paint cells are individual
-plane entities spawned in **two sequential phases** at boot: painted
-cells first (from CRDT hydration), then grey unpainted cells to fill
-out the grid. Both phases share a strict 300 addEntity/frame ceiling.
-See §5 for the reasoning.
+one draw call for the entire canvas floor. That GLB's white sheet is the paintable field (308×308m, inset 6m
+inside the 320m estate). A matching unlit white mask
+(`canvas_mask.glb`) covers that sheet from the initial scene state, a
+few centimeters above it. Paint cells spawn only once the player is
+inside the estate, still in **two sequential phases** at 300
+addEntity/frame. The mask fades out after every GLB has finished
+loading and both phases are done. See §5.
 
 ---
 
 ## 3. Core gameplay loop
 
-1. Player enters the World → splash overlay while the canvas hydrates.
-2. Splash clears → welcome flow places the player in spectator/overhead
-   view with the help panel open. One tap dismisses.
+1. Walking up, the preview plane is already on the floor (initial scene
+   state, before code). Crossing the parcel boundary can still show the
+   Explorer loading screen — the scene cannot dismiss it. When it lifts,
+   the same plane is there; there is no second full-screen curtain.
+2. Once server state has synced and the live cells have filled in, the
+   plane fades out and the board is editable. Portal spawns (center pad)
+   still drop into the overhead welcome view with the help panel open.
+   Walk-on arrivals stay on foot where they entered.
 3. Player walks onto the canvas. A colored highlight cube pops up under
    the avatar's feet, previewing the pending placement.
 4. Player picks a color from the 8-swatch palette at the bottom.
@@ -229,8 +236,8 @@ this rate while CRDT replay is in flight.
 **Phase 1 — CRDT hydration:**
 Every diff pushes changed bytes to `applyQueue`; `drainApplyQueue`
 drains at 300/frame. Each drain lazy-spawns a coloured cell entity via
-`applyPaintIndex`. During this phase, unpainted areas show the floor
-GLB.
+`applyPaintIndex`. During this phase the preview plane covers the floor,
+so the white GLB and the half-built grid stay hidden.
 
 **Phase 2 — grey-fill:**
 `spawnQueue` (populated at boot with every interior cell id) is GATED

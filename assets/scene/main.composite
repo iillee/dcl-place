@@ -75,7 +75,7 @@
               {
                 "entity": 0,
                 "open": true,
-                "children": []
+                "children": [512, 513]
               },
               {
                 "entity": 1,
@@ -83,6 +83,14 @@
               },
               {
                 "entity": 2,
+                "children": []
+              },
+              {
+                "entity": 512,
+                "children": []
+              },
+              {
+                "entity": 513,
                 "children": []
               }
             ]
@@ -2400,6 +2408,46 @@
           "json": {
             "id": 0,
             "value": 2
+          }
+        }
+      }
+    },
+    {
+      "name": "core::Transform",
+      "data": {
+        "512": {
+          "json": {
+            "position": { "x": 0, "y": 0, "z": 0 },
+            "scale": { "x": 1, "y": 1, "z": 1 },
+            "rotation": { "x": 0, "y": 0, "z": 0, "w": 1 },
+            "parent": 0
+          }
+        },
+        "513": {
+          "json": {
+            "position": { "x": 0, "y": 0, "z": 0 },
+            "scale": { "x": 1, "y": 1, "z": 1 },
+            "rotation": { "x": 0, "y": 0, "z": 0, "w": 1 },
+            "parent": 0
+          }
+        }
+      }
+    },
+    {
+      "name": "core::GltfContainer",
+      "data": {
+        "512": {
+          "json": {
+            "src": "assets/models/tile_floor.glb",
+            "visibleMeshesCollisionMask": 2,
+            "invisibleMeshesCollisionMask": 0
+          }
+        },
+        "513": {
+          "json": {
+            "src": "assets/models/canvas_mask.glb",
+            "visibleMeshesCollisionMask": 0,
+            "invisibleMeshesCollisionMask": 0
           }
         }
       }

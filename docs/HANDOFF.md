@@ -2,6 +2,68 @@
 
 > Read this first when starting a new session. Full design lives in [DESIGN.md](./DESIGN.md).
 
+**This session:** white mask fitted to the floor, cells wait until entry.
+
+Measured against `tile_floor.glb`: the previous mask was a 320m quad
+(local ±160) while the floor's white sheet is local ±154, which lands
+at X −314..−6 and Z 6..314 (308×308m) after the shared node transform.
+The scene entity scale is 1 and the GLB node scale is 1, so it is not
+scaled twice. The mask now uses those same vertices and transform, at
+Y 0.60 (the sheet is Y 0.50). Material is unlit emissive white, no
+texture — the pink was the old grid texture under the world's light.
+
+Cell entities are not created until the player position is inside the
+20×20 estate. The floor and mask stay in the initial scene state. The
+explorer still decides when a neighboring scene (or its generated LOD)
+becomes visible; that radius is not a scene setting. `npm run preview:bake`
+rewrites the white mask and checks the bounds.
+
+---
+
+**Previous session:** walk-up mask, second pass after the Genesis playtest.
+
+The first mask was a primitive plane scaled to 308m. The crdt had that
+scale, but the explorer still drew the plane at 1×1, so the live test
+showed a tiny framed rectangle on a white floor. The mask is now
+`assets/models/canvas_mask.glb`: a 320×320m quad in the mesh itself, using
+the floor GLB's node transform so it covers the whole tile field and sits
+a few centimeters above the paint slabs. It is in `main.composite` with
+the floor, so both start loading before `main()`.
+
+The mask stays up until every `GltfContainer` reports `FINISHED` (or is
+given up after 3 retries / 15s) AND cell hydration + grey-fill are done,
+then it fades out. The floor file no longer depends on
+`KHR_materials_specular`, and it no longer asks for an invisible-mesh
+collider. `swap-scene.mjs` is unchanged.
+
+Previous note (first pass) preserved below.
+
+---
+
+**Previous session:** walk-up first impression for Genesis Plaza.
+
+The floor GLB's center quad is white, and the ~25k paint cells only exist
+after server sync (300 spawns/frame). People approaching saw that white
+quad; crossing the boundary then hit the Explorer loading screen and, after
+it, a full-screen poster.
+
+What shipped (same code for World and Genesis; `swap-scene.mjs` untouched):
+
+- `assets/images/canvas-preview.png` (1024²) on one plane, also authored in
+  `main.composite` so it renders before `main()`. The 300/frame ceiling is
+  unchanged. The old full-screen splash no longer draws; it only keeps the
+  HUD hidden until the mask fades.
+- `scripts/bake-canvas-preview.mjs` (`npm run preview:bake`) rebuilds that
+  PNG, and now also rebuilds `canvas_mask.glb` with the PNG embedded.
+- Walk-on arrivals (more than 48m from the center pad) are not teleported
+  to center and do not get the overhead welcome. Portal spawns still do.
+
+The Explorer loading screen itself cannot be turned off.
+
+Previous session log preserved below.
+
+---
+
 **Repo:** https://github.com/iillee/scenes/dcl-place (origin: `iillee/dcl-place`)
 **Branch:** `main` (all work merged)
 **This session:** 🌐 **Dual-deploy setup — same code, second realm at Genesis estate `-9,-91`..`10,-72`.**
