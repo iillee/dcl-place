@@ -2,7 +2,25 @@
 
 > Read this first when starting a new session. Full design lives in [DESIGN.md](./DESIGN.md).
 
-**This session:** walk-up mask, second pass after the Genesis playtest.
+**This session:** white mask fitted to the floor, cells wait until entry.
+
+Measured against `tile_floor.glb`: the previous mask was a 320m quad
+(local ±160) while the floor's white sheet is local ±154, which lands
+at X −314..−6 and Z 6..314 (308×308m) after the shared node transform.
+The scene entity scale is 1 and the GLB node scale is 1, so it is not
+scaled twice. The mask now uses those same vertices and transform, at
+Y 0.60 (the sheet is Y 0.50). Material is unlit emissive white, no
+texture — the pink was the old grid texture under the world's light.
+
+Cell entities are not created until the player position is inside the
+20×20 estate. The floor and mask stay in the initial scene state. The
+explorer still decides when a neighboring scene (or its generated LOD)
+becomes visible; that radius is not a scene setting. `npm run preview:bake`
+rewrites the white mask and checks the bounds.
+
+---
+
+**Previous session:** walk-up mask, second pass after the Genesis playtest.
 
 The first mask was a primitive plane scaled to 308m. The crdt had that
 scale, but the explorer still drew the plane at 1×1, so the live test

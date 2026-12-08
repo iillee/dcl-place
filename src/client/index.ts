@@ -1,9 +1,9 @@
 /**
  * client/index.ts — client runtime orchestrator (solid-floor edition).
  *
- * Boots the client-side modules in a controlled order. The floor is one
- * GLB. A preview plane covers its white center until the live paint
- * cells have synced, then fades out (see canvasPreview.ts).
+ * Boots the client-side modules in a controlled order. The floor and a
+ * plain white mask are GLBs in the initial scene state. Paint cells are
+ * not spawned until the player is inside the estate (see paint.ts).
  */
 
 import { engine } from '@dcl/sdk/ecs'

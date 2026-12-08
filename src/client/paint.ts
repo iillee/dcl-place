@@ -42,6 +42,8 @@ import {
 	MAZE_TILE_WORLD_METERS,
 	PAINT_CELL_SIZE_METERS,
 	PAINT_CELLS_PER_TILE_AXIS,
+	SCENE_WORLD_SIZE_X_METERS,
+	SCENE_WORLD_SIZE_Z_METERS,
 } from 'src/shared/settings'
 import { playClaimSfx } from 'src/client/audio'
 
@@ -204,7 +206,26 @@ const HYDRATION_SETTLE_MS = 2000
 let lastApplyActivityAtMs = 0
 let hydrationFullySettled = false
 
+/**
+ * Cell entities are the expensive part (tens of thousands of meshes).
+ * They stay unspawned until the avatar is actually standing inside the
+ * 20×20 estate. The floor and the white mask are already in the initial
+ * scene state, so they can show — including in the platform's distant
+ * LOD — without this work running. An all-zero player transform is the
+ * runtime's empty default, not a person on the corner.
+ */
+function playerIsInsideScene(): boolean {
+	const t = Transform.getOrNull(engine.PlayerEntity)
+	if (!t) return false
+	const { x, y, z } = t.position
+	if (x === 0 && y === 0 && z === 0) return false
+	return x >= 0 && z >= 0
+		&& x <= SCENE_WORLD_SIZE_X_METERS
+		&& z <= SCENE_WORLD_SIZE_Z_METERS
+}
+
 function drainApplyQueue(): void {
+	if (!playerIsInsideScene()) return
 	if (applyQueue.length === 0) return
 	const n = Math.min(APPLIES_PER_FRAME, applyQueue.length)
 	for (let i = 0; i < n; i++) {
@@ -510,6 +531,7 @@ export function spawnPaintCanvas(): void {
  *  AND paintHydrated has flipped. This prevents concurrent spawns from
  *  the two queues from breaching the 300/frame mobile allocation ceiling. */
 function drainSpawnQueue(): void {
+	if (!playerIsInsideScene()) return
 	if (spawnQueue.length === 0) return
 	// Gate: never spawn grey cells while CRDT applies are still draining
 	// (paints are higher priority; also we don't want their allocations

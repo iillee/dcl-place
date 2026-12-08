@@ -2,12 +2,13 @@
  * canvasPreview.ts — full-field mask over the floor while models and
  * paint cells load.
  *
- * The first in-world test showed a tiny framed rectangle on an otherwise
- * white floor. The crdt did carry a scale of 308 on a primitive plane;
- * the explorer still drew that plane at 1×1. The mask is now a GLB whose
- * vertices are already 320×320m (the whole tile field) and which uses the
- * same node transform as tile_floor.glb, so it sits on the floor the
- * model already occupies, a few centimeters above the paint slabs.
+ * A scaled primitive plane draws at 1×1 in the explorer, so the mask is a
+ * GLB. Its vertices are the floor model's white quad (±154), with that
+ * model's node transform and scale 1 on both the node and the entity.
+ * Measured after the node transform, it matches the white sheet exactly
+ * (308×308m, inset 6m inside the 320m estate) and sits at Y 0.60, just
+ * above the sheet. The material is unlit emissive white — no texture —
+ * so the world's light cannot tint it.
  *
  * Both GLBs live in main.composite, so they start loading before main()
  * runs. The mask comes off only when every GLB has reported finished
@@ -22,16 +23,12 @@ import {
 	GltfContainer,
 	GltfContainerLoadingState,
 	GltfNodeModifiers,
-	Material,
 	MaterialTransparencyMode,
-	TextureFilterMode,
-	TextureWrapMode,
 } from '@dcl/sdk/ecs'
-import { Color4 } from '@dcl/sdk/math'
+import { Color3, Color4 } from '@dcl/sdk/math'
 
 import { isApplyingHydration, isSpawningCanvas, paintTelemetry } from 'src/client/paint'
 
-export const CANVAS_PREVIEW_SRC = 'assets/images/canvas-preview.png'
 export const CANVAS_MASK_SRC = 'assets/models/canvas_mask.glb'
 
 // Matches decentraland.sdk.components.LoadingState.
@@ -209,8 +206,8 @@ function tilesSettled(): boolean {
 
 function applyFade(alpha: number): void {
 	if (mask === null) return
-	// Fresh material object every call. Sharing one across setPbr calls
-	// blanks meshes on mobile; this is a single override, same rule.
+	// Fresh material object every call. Emissive white, no texture: the
+	// previous grey texture picked up the world's light and read as pink.
 	GltfNodeModifiers.createOrReplace(mask, {
 		modifiers: [{
 			path: '',
@@ -219,12 +216,9 @@ function applyFade(alpha: number): void {
 				material: {
 					$case: 'pbr',
 					pbr: {
-						texture: Material.Texture.Common({
-							src: CANVAS_PREVIEW_SRC,
-							filterMode: TextureFilterMode.TFM_BILINEAR,
-							wrapMode: TextureWrapMode.TWM_CLAMP,
-						}),
 						albedoColor: Color4.create(1, 1, 1, alpha),
+						emissiveColor: Color3.create(1, 1, 1),
+						emissiveIntensity: 1,
 						roughness: 1,
 						metallic: 0,
 						specularIntensity: 0,

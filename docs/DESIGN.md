@@ -55,13 +55,13 @@ fall — the whole social drama of r/place, native to a 3D social world.
 | **SDK** | `@dcl/sdk@auth-server` (authoritative Multiplayer Server) |
 
 The scene is a single `assets/models/tile_floor.glb` at world origin —
-one draw call for the entire canvas floor. That GLB's center is a white
-quad. A 320×320m mask model (`canvas_mask.glb`, vertices already that
-size — a scaled primitive plane draws at 1×1 in the explorer) covers the
-whole field from the initial scene state, a few centimeters above the
-paint slabs. Paint cells still spawn underneath in **two sequential
-phases**, 300 addEntity/frame. The mask fades out only after every GLB
-has finished loading and both spawn phases are done. See §5.
+one draw call for the entire canvas floor. That GLB's white sheet is the paintable field (308×308m, inset 6m
+inside the 320m estate). A matching unlit white mask
+(`canvas_mask.glb`) covers that sheet from the initial scene state, a
+few centimeters above it. Paint cells spawn only once the player is
+inside the estate, still in **two sequential phases** at 300
+addEntity/frame. The mask fades out after every GLB has finished
+loading and both phases are done. See §5.
 
 ---
 

@@ -226,159 +226,6 @@ function renderSnapshot(src) {
 	return rgb
 }
 
-/**
- * Full-field mask mesh. The explorer draws a primitive plane at 1×1 even
- * when its transform scale says 308, which is why the first deploy showed
- * a tiny rectangle. This GLB stores the 320×320 quad in its vertices and
- * uses the same node transform as tile_floor.glb, so it lands on the floor
- * the floor model already uses. The texture is embedded (1024² PNG).
- */
-function buildMaskGlb(png) {
-	const HALF = 160
-	const Z = -0.64
-	const corners = [
-		[-HALF, HALF, Z],
-		[-HALF, -HALF, Z],
-		[HALF, HALF, Z],
-		[HALF, -HALF, Z],
-	]
-	const posBytes = Buffer.alloc(48)
-	const nrmBytes = Buffer.alloc(48)
-	const uvBytes = Buffer.alloc(32)
-	for (let i = 0; i < 4; i++) {
-		const [x, y, z] = corners[i]
-		posBytes.writeFloatLE(x, i * 12)
-		posBytes.writeFloatLE(y, i * 12 + 4)
-		posBytes.writeFloatLE(z, i * 12 + 8)
-		nrmBytes.writeFloatLE(0, i * 12)
-		nrmBytes.writeFloatLE(0, i * 12 + 4)
-		nrmBytes.writeFloatLE(-1, i * 12 + 8)
-		// Same mapping the floor GLB's node uses once the loader flips X:
-		// worldX = 160 - localX, worldZ = 160 + localY. Image top is north.
-		const u = (160 - x) / 320
-		const v = 1 - (160 + y) / 320
-		uvBytes.writeFloatLE(u, i * 8)
-		uvBytes.writeFloatLE(v, i * 8 + 4)
-	}
-	// Same winding as the floor's white quad, which faces up in-world.
-	const indices = [3, 1, 0, 3, 0, 2]
-	const idxBytes = Buffer.alloc(12)
-	indices.forEach((n, i) => idxBytes.writeUInt16LE(n, i * 2))
-
-	const parts = []
-	let offset = 0
-	const views = []
-	for (const part of [posBytes, nrmBytes, uvBytes, idxBytes, png]) {
-		const pad = (4 - (offset % 4)) % 4
-		if (pad) {
-			parts.push(Buffer.alloc(pad))
-			offset += pad
-		}
-		views.push({ byteOffset: offset, byteLength: part.length })
-		parts.push(part)
-		offset += part.length
-	}
-	let bin = Buffer.concat(parts)
-	if (bin.length % 4) bin = Buffer.concat([bin, Buffer.alloc(4 - (bin.length % 4))])
-
-	const json = {
-		asset: { version: '2.0', generator: 'dcl-place bake-canvas-preview' },
-		scene: 0,
-		scenes: [{ nodes: [0] }],
-		nodes: [{
-			name: 'mask',
-			mesh: 0,
-			rotation: [0.7071068286895752, 0, 0, 0.7071068286895752],
-			translation: [-160, 0, 160],
-		}],
-		meshes: [{
-			name: 'mask',
-			primitives: [{
-				attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 },
-				indices: 3,
-				material: 0,
-			}],
-		}],
-		materials: [{
-			name: 'mask',
-			doubleSided: true,
-			pbrMetallicRoughness: {
-				baseColorFactor: [1, 1, 1, 1],
-				metallicFactor: 0,
-				roughnessFactor: 1,
-				baseColorTexture: { index: 0 },
-			},
-		}],
-		textures: [{ sampler: 0, source: 0 }],
-		samplers: [{ wrapS: 33071, wrapT: 33071, magFilter: 9729, minFilter: 9729 }],
-		images: [{ mimeType: 'image/png', bufferView: 4 }],
-		bufferViews: views.map((v, i) => ({
-			buffer: 0,
-			byteOffset: v.byteOffset,
-			byteLength: v.byteLength,
-			...(i < 4 ? { target: i === 3 ? 34963 : 34962 } : {}),
-		})),
-		accessors: [
-			{
-				bufferView: 0, componentType: 5126, count: 4, type: 'VEC3',
-				min: [-HALF, -HALF, Z], max: [HALF, HALF, Z],
-			},
-			{ bufferView: 1, componentType: 5126, count: 4, type: 'VEC3' },
-			{ bufferView: 2, componentType: 5126, count: 4, type: 'VEC2' },
-			{ bufferView: 3, componentType: 5123, count: 6, type: 'SCALAR' },
-		],
-		buffers: [{ byteLength: bin.length }],
-	}
-	let jsonBuf = Buffer.from(JSON.stringify(json))
-	if (jsonBuf.length % 4) jsonBuf = Buffer.concat([jsonBuf, Buffer.alloc(4 - (jsonBuf.length % 4), 0x20)])
-	const header = Buffer.alloc(12)
-	const total = 12 + 8 + jsonBuf.length + 8 + bin.length
-	header.writeUInt32LE(0x46546c67, 0)
-	header.writeUInt32LE(2, 4)
-	header.writeUInt32LE(total, 8)
-	const jh = Buffer.alloc(8)
-	jh.writeUInt32LE(jsonBuf.length, 0)
-	jh.writeUInt32LE(0x4e4f534a, 4)
-	const bh = Buffer.alloc(8)
-	bh.writeUInt32LE(bin.length, 0)
-	bh.writeUInt32LE(0x004e4942, 4)
-	return Buffer.concat([header, jh, jsonBuf, bh, bin])
-}
-
-function maskCoversField(glb) {
-	// Reproduce the floor GLB's node transform plus the loader's X flip
-	// and check the quad spans the 320m scene.
-	const jsonLen = glb.readUInt32LE(12)
-	const json = JSON.parse(glb.subarray(20, 20 + jsonLen).toString())
-	const binStart = 20 + jsonLen + 8
-	const bin = glb.subarray(binStart)
-	const view = json.bufferViews[0]
-	const xs = []
-	const zs = []
-	const ys = []
-	for (let i = 0; i < 4; i++) {
-		const o = view.byteOffset + i * 12
-		const x = bin.readFloatLE(o)
-		const y = bin.readFloatLE(o + 4)
-		const z = bin.readFloatLE(o + 8)
-		const rx = x
-		const ry = -z
-		const rz = y
-		const wx = -(rx - 160)
-		const wy = ry
-		const wz = rz + 160
-		xs.push(wx); ys.push(wy); zs.push(wz)
-	}
-	const min = (a) => Math.min(...a)
-	const max = (a) => Math.max(...a)
-	if (Math.abs(min(xs)) > 0.01 || Math.abs(max(xs) - 320) > 0.01) {
-		throw new Error(`mask X ${min(xs)}..${max(xs)}`)
-	}
-	if (Math.abs(min(zs)) > 0.01 || Math.abs(max(zs) - 320) > 0.01) {
-		throw new Error(`mask Z ${min(zs)}..${max(zs)}`)
-	}
-	if (min(ys) < 0.6 || max(ys) > 0.7) throw new Error(`mask Y ${min(ys)}`)
-}
 
 function selfTest() {
 	const srcRgb = new Uint8Array(FULL * FULL * 3)
@@ -420,28 +267,192 @@ function selfTest() {
 	if (designed[0] !== 0x6a || designed[1] !== 0x99 || designed[2] !== 0xfc) {
 		throw new Error('north edge is not blue')
 	}
-	maskCoversField(buildMaskGlb(encodePngRgb(SIZE, SIZE, designed)))
-	console.log('bake-canvas-preview: mapping ok')
+	console.log('bake-canvas-preview: png mapping ok')
 }
 
-function writeMask(png) {
-	const glb = buildMaskGlb(png)
-	writeFileSync(MASK_GLB, glb)
-	console.log(`wrote ${MASK_GLB} (${glb.length} bytes)`)
+/**
+ * White mask. Vertices match the floor GLB's white quad (±154), the node
+ * transform is copied from that file, and the node scale is 1. The scene
+ * entity must also stay at scale 1 — scaling this mesh again is what
+ * throws it over the plaza. No texture: unlit + emissive white, so the
+ * world's pink light cannot tint it.
+ */
+function buildMaskGlb() {
+	const HALF = 154
+	const Z = -0.6
+	const corners = [
+		[-HALF, HALF, Z],
+		[-HALF, -HALF, Z],
+		[HALF, HALF, Z],
+		[HALF, -HALF, Z],
+	]
+	const posBytes = Buffer.alloc(48)
+	const nrmBytes = Buffer.alloc(48)
+	for (let i = 0; i < 4; i++) {
+		const [x, y, z] = corners[i]
+		posBytes.writeFloatLE(x, i * 12)
+		posBytes.writeFloatLE(y, i * 12 + 4)
+		posBytes.writeFloatLE(z, i * 12 + 8)
+		nrmBytes.writeFloatLE(0, i * 12)
+		nrmBytes.writeFloatLE(0, i * 12 + 4)
+		nrmBytes.writeFloatLE(-1, i * 12 + 8)
+	}
+	const indices = [3, 1, 0, 3, 0, 2]
+	const idxBytes = Buffer.alloc(12)
+	indices.forEach((n, i) => idxBytes.writeUInt16LE(n, i * 2))
+
+	const parts = [posBytes, nrmBytes, idxBytes]
+	let offset = 0
+	const views = []
+	const bins = []
+	for (const part of parts) {
+		const pad = (4 - (offset % 4)) % 4
+		if (pad) {
+			bins.push(Buffer.alloc(pad))
+			offset += pad
+		}
+		views.push({ byteOffset: offset, byteLength: part.length })
+		bins.push(part)
+		offset += part.length
+	}
+	let bin = Buffer.concat(bins)
+	if (bin.length % 4) bin = Buffer.concat([bin, Buffer.alloc(4 - (bin.length % 4))])
+
+	const json = {
+		asset: { version: '2.0', generator: 'dcl-place bake-canvas-preview' },
+		extensionsUsed: ['KHR_materials_unlit'],
+		scene: 0,
+		scenes: [{ nodes: [0] }],
+		nodes: [{
+			name: 'mask',
+			mesh: 0,
+			rotation: [0.7071068286895752, 0, 0, 0.7071068286895752],
+			translation: [-160, 0, 160],
+		}],
+		meshes: [{
+			name: 'mask',
+			primitives: [{
+				attributes: { POSITION: 0, NORMAL: 1 },
+				indices: 2,
+				material: 0,
+			}],
+		}],
+		materials: [{
+			name: 'mask',
+			doubleSided: true,
+			emissiveFactor: [1, 1, 1],
+			pbrMetallicRoughness: {
+				baseColorFactor: [1, 1, 1, 1],
+				metallicFactor: 0,
+				roughnessFactor: 1,
+			},
+			extensions: { KHR_materials_unlit: {} },
+		}],
+		bufferViews: views.map((v, i) => ({
+			buffer: 0,
+			byteOffset: v.byteOffset,
+			byteLength: v.byteLength,
+			target: i === 2 ? 34963 : 34962,
+		})),
+		accessors: [
+			{
+				bufferView: 0, componentType: 5126, count: 4, type: 'VEC3',
+				min: [-HALF, -HALF, Z], max: [HALF, HALF, Z],
+			},
+			{ bufferView: 1, componentType: 5126, count: 4, type: 'VEC3' },
+			{ bufferView: 2, componentType: 5123, count: 6, type: 'SCALAR' },
+		],
+		buffers: [{ byteLength: bin.length }],
+	}
+	let jsonBuf = Buffer.from(JSON.stringify(json))
+	if (jsonBuf.length % 4) jsonBuf = Buffer.concat([jsonBuf, Buffer.alloc(4 - (jsonBuf.length % 4), 0x20)])
+	const header = Buffer.alloc(12)
+	const total = 12 + 8 + jsonBuf.length + 8 + bin.length
+	header.writeUInt32LE(0x46546c67, 0)
+	header.writeUInt32LE(2, 4)
+	header.writeUInt32LE(total, 8)
+	const jh = Buffer.alloc(8)
+	jh.writeUInt32LE(jsonBuf.length, 0)
+	jh.writeUInt32LE(0x4e4f534a, 4)
+	const bh = Buffer.alloc(8)
+	bh.writeUInt32LE(bin.length, 0)
+	bh.writeUInt32LE(0x004e4942, 4)
+	return Buffer.concat([header, jh, jsonBuf, bh, bin])
+}
+
+function nodeTransformedBounds(glb, accessorIndex) {
+	const jsonLen = glb.readUInt32LE(12)
+	const json = JSON.parse(glb.subarray(20, 20 + jsonLen).toString())
+	const bin = glb.subarray(20 + jsonLen + 8)
+	const node = json.nodes[0]
+	const scale = node.scale ?? [1, 1, 1]
+	if (scale[0] !== 1 || scale[1] !== 1 || scale[2] !== 1) {
+		throw new Error(`node scale ${scale} — the mesh must not be scaled in the file`)
+	}
+	const [qx, qy, qz, qw] = node.rotation
+	const [tx, ty, tz] = node.translation
+	const acc = json.accessors[accessorIndex]
+	const view = json.bufferViews[acc.bufferView]
+	const pts = []
+	for (let i = 0; i < acc.count; i++) {
+		const o = (view.byteOffset ?? 0) + i * 12
+		const x = bin.readFloatLE(o)
+		const y = bin.readFloatLE(o + 4)
+		const z = bin.readFloatLE(o + 8)
+		const ix = qw * x + qy * z - qz * y
+		const iy = qw * y + qz * x - qx * z
+		const iz = qw * z + qx * y - qy * x
+		const iw = -qx * x - qy * y - qz * z
+		const rx = ix * qw + iw * -qx + iy * -qz - iz * -qy
+		const ry = iy * qw + iw * -qy + iz * -qx - ix * -qz
+		const rz = iz * qw + iw * -qz + ix * -qy - iy * -qx
+		pts.push([rx + tx, ry + ty, rz + tz])
+	}
+	const axis = (k) => pts.map((p) => p[k])
+	return {
+		minX: Math.min(...axis(0)), maxX: Math.max(...axis(0)),
+		minY: Math.min(...axis(1)), maxY: Math.max(...axis(1)),
+		minZ: Math.min(...axis(2)), maxZ: Math.max(...axis(2)),
+	}
+}
+
+function verifyMask() {
+	const floor = nodeTransformedBounds(readFileSync(resolve(ROOT, 'assets/models/tile_floor.glb')), 4)
+	const mask = nodeTransformedBounds(buildMaskGlb(), 0)
+	const scene = JSON.parse(readFileSync(resolve(ROOT, 'assets/scene/main.composite'), 'utf8'))
+	const transforms = scene.components.find((c) => c.name === 'core::Transform')
+	const entity = transforms.data['513'].json
+	const s = entity.scale
+	if (s.x !== 1 || s.y !== 1 || s.z !== 1) {
+		throw new Error(`composite entity 513 scale is ${s.x},${s.y},${s.z} — would scale the mask a second time`)
+	}
+	for (const key of ['minX', 'maxX', 'minZ', 'maxZ']) {
+		if (Math.abs(mask[key] - floor[key]) > 0.05) {
+			throw new Error(`mask ${key} ${mask[key]} != floor white quad ${floor[key]}`)
+		}
+	}
+	if (mask.minY < floor.maxY || mask.minY > floor.maxY + 0.2) {
+		throw new Error(`mask Y ${mask.minY} is not just above the floor sheet ${floor.maxY}`)
+	}
+	const width = mask.maxX - mask.minX
+	const depth = mask.maxZ - mask.minZ
+	if (width > 320.01 || depth > 320.01) {
+		throw new Error(`mask ${width}×${depth} sticks out of the 320m estate`)
+	}
+	console.log(
+		`mask matches floor white quad: X ${mask.minX.toFixed(1)}..${mask.maxX.toFixed(1)} ` +
+		`Z ${mask.minZ.toFixed(1)}..${mask.maxZ.toFixed(1)} Y ${mask.minY.toFixed(2)} ` +
+		`(estate is 320×320, node scale 1, entity scale 1)`,
+	)
 }
 
 const arg = process.argv[2]
 if (arg === '--check') {
 	selfTest()
-} else if (arg) {
-	const src = decodePng(readFileSync(resolve(arg)))
-	const png = encodePngRgb(SIZE, SIZE, renderSnapshot(src))
-	writeFileSync(OUT, png)
-	writeMask(png)
-	console.log(`wrote ${OUT} (${png.length} bytes) from ${arg} (${src.w}×${src.h})`)
+	verifyMask()
 } else {
-	const png = encodePngRgb(SIZE, SIZE, renderDesigned())
-	writeFileSync(OUT, png)
-	writeMask(png)
-	console.log(`wrote ${OUT} (${png.length} bytes) designed stand-in`)
+	const glb = buildMaskGlb()
+	writeFileSync(MASK_GLB, glb)
+	verifyMask()
+	console.log(`wrote ${MASK_GLB} (${glb.length} bytes) unlit white, no texture`)
 }
