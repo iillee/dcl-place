@@ -523,3 +523,12 @@ Code wins. These are the disagreements found while reading.
 - Studio name, Discord, and email. Scene contact email is empty.
 - Play metrics. `design/gdd.md` cites `assets/images/analytics_01.jpg`. Those numbers were not read off the image for this file, and they are not in `src/`.
 - Whether `pop.mp3` and `HomeAgain_Loop.mp3` have a documented license in the repo. No license file was reviewed as a rights grant.
+
+---
+
+## V2 (planned)
+- Walk-up experience at South Plaza (ongoing): make the board look alive and easy to join the moment someone walks over from the plaza.
+- Color picker redesign: rebuild the color picker UI so choosing a color is faster and clearer.
+- RGB picker: let players mix any color and add it to their palette, instead of being limited to the preset colors.
+- New music: swap in different music for the canvas.
+- Private board overlays: private boards layered over the public canvas. The owner can invite others to view them or paint on them.
