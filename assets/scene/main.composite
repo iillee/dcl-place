@@ -2425,9 +2425,9 @@
         },
         "513": {
           "json": {
-            "position": { "x": 160, "y": 0.61, "z": 160 },
-            "scale": { "x": 308, "y": 308, "z": 1 },
-            "rotation": { "x": -0.7071067811865476, "y": 0, "z": 0, "w": 0.7071067811865476 },
+            "position": { "x": 0, "y": 0, "z": 0 },
+            "scale": { "x": 1, "y": 1, "z": 1 },
+            "rotation": { "x": 0, "y": 0, "z": 0, "w": 1 },
             "parent": 0
           }
         }
@@ -2440,52 +2440,14 @@
           "json": {
             "src": "assets/models/tile_floor.glb",
             "visibleMeshesCollisionMask": 2,
-            "invisibleMeshesCollisionMask": 3
+            "invisibleMeshesCollisionMask": 0
           }
-        }
-      }
-    },
-    {
-      "name": "core::MeshRenderer",
-      "data": {
+        },
         "513": {
           "json": {
-            "mesh": {
-              "$case": "plane",
-              "plane": {
-                "uvs": [0, 1, 1, 1, 1, 0, 0, 0, 1, 1, 0, 1, 0, 0, 1, 0]
-              }
-            }
-          }
-        }
-      }
-    },
-    {
-      "name": "core::Material",
-      "data": {
-        "513": {
-          "json": {
-            "material": {
-              "$case": "pbr",
-              "pbr": {
-                "albedoColor": { "r": 1, "g": 1, "b": 1, "a": 1 },
-                "metallic": 0,
-                "roughness": 1,
-                "specularIntensity": 0,
-                "castShadows": false,
-                "transparencyMode": 0,
-                "texture": {
-                  "tex": {
-                    "$case": "texture",
-                    "texture": {
-                      "src": "assets/images/canvas-preview.png",
-                      "wrapMode": 1,
-                      "filterMode": 1
-                    }
-                  }
-                }
-              }
-            }
+            "src": "assets/models/canvas_mask.glb",
+            "visibleMeshesCollisionMask": 0,
+            "invisibleMeshesCollisionMask": 0
           }
         }
       }

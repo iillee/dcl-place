@@ -1,171 +1,271 @@
 /**
- * canvasPreview.ts — the board people see before the live cells exist.
+ * canvasPreview.ts — full-field mask over the floor while models and
+ * paint cells load.
  *
- * Walk-up visitors currently stare at the floor GLB's white quad until
- * PaintTile bytes arrive and ~25k cell entities finish spawning (300 per
- * frame, so mobile doesn't drop them). This module puts one textured
- * plane over that quad immediately, then fades it out once the live grid
- * underneath is complete.
+ * The first in-world test showed a tiny framed rectangle on an otherwise
+ * white floor. The crdt did carry a scale of 308 on a primitive plane;
+ * the explorer still drew that plane at 1×1. The mask is now a GLB whose
+ * vertices are already 320×320m (the whole tile field) and which uses the
+ * same node transform as tile_floor.glb, so it sits on the floor the
+ * model already occupies, a few centimeters above the paint slabs.
  *
- * The same plane is also authored in assets/scene/main.composite, so the
- * explorer can draw it from the scene's initial state — before main()
- * runs and before the platform loading screen would otherwise reveal a
- * blank floor. Code adopts that entity when the runtime starts. If it
- * isn't there (stale crdt), we spawn the same plane ourselves.
- *
- * The texture is assets/images/canvas-preview.png (1024², the renderer
- * cap). Refresh it with scripts/bake-canvas-preview.mjs. An https URL
- * would also work as a Material texture — http is rejected, and Discord
- * snapshot links expire — but nothing hosts a stable "latest canvas" URL,
- * and the SDK cannot build a texture out of CRDT bytes. The bundled PNG
- * is the picture until the live cells take over.
- *
- * Geometry (keep in sync with the composite entity "Canvas Preview"):
- *   The floor GLB's white quad is the paintable area, world X/Z 6..314,
- *   Y = 0.5. Paint slabs sit at Y ≈ 0.56 (top 0.57). This plane is 308m
- *   on a side, centered at (160, 0.61, 160), so it hides the white quad
- *   and the slabs. The feet highlight still pokes through (it tops out
- *   near 0.65) so the cursor stays readable during the cover.
- *   Rotation is -90° on X: the primitive plane faces +Z, and that face
- *   becomes the top. UVs put image-up on +Z (north), image-right on +X.
+ * Both GLBs live in main.composite, so they start loading before main()
+ * runs. The mask comes off only when every GLB has reported finished
+ * (or been given up on) AND the live cells have finished spawning.
+ * A failed GLB is retried a few times, then given up, so the mask cannot
+ * stay forever.
  */
 
 import {
 	engine,
 	Entity,
+	GltfContainer,
+	GltfContainerLoadingState,
+	GltfNodeModifiers,
 	Material,
 	MaterialTransparencyMode,
-	MeshRenderer,
-	Name,
 	TextureFilterMode,
 	TextureWrapMode,
-	Transform,
 } from '@dcl/sdk/ecs'
-import { Color4, Quaternion, Vector3 } from '@dcl/sdk/math'
+import { Color4 } from '@dcl/sdk/math'
 
 import { isApplyingHydration, isSpawningCanvas, paintTelemetry } from 'src/client/paint'
 
 export const CANVAS_PREVIEW_SRC = 'assets/images/canvas-preview.png'
-export const CANVAS_PREVIEW_NAME = 'Canvas Preview'
+export const CANVAS_MASK_SRC = 'assets/models/canvas_mask.glb'
 
-/** Paintable span of the floor quad, meters. 160 cells minus 3 trimmed on each edge, × 2m. */
-const PREVIEW_SIZE = 308
-const PREVIEW_Y = 0.61
-const PREVIEW_CENTER = 160
+// Matches decentraland.sdk.components.LoadingState.
+const GLB_LOADING = 1
+const GLB_NOT_FOUND = 2
+const GLB_ERROR = 3
+const GLB_FINISHED = 4
 
-/**
- * North face, then south face. After the -90° X rotation the north face
- * points up. V=1 is the top of the image and lands on +Z (north).
- */
-const PREVIEW_UVS = [
-	0, 1, 1, 1, 1, 0, 0, 0,
-	1, 1, 0, 1, 0, 0, 1, 0,
-]
-
+const RETRY_LIMIT = 3
+const RETRY_GAP_SEC = 1.5
+const GLB_GIVE_UP_SEC = 15
 const REVEAL_SEC = 0.9
 
-let preview: Entity | null = null
+type Track = {
+	src: string
+	retries: number
+	wait: number
+	gaveUp: boolean
+	recreate: boolean
+	visible: number
+	invisible: number
+}
+
+let mask: Entity | null = null
 let phase: 'cover' | 'fade' | 'done' = 'cover'
 let fadeT = 0
+const tracks = new Map<Entity, Track>()
 
-/** True until the live grid has faded in. HUD layers stay hidden on this. */
+/** True until the mask has finished fading. HUD layers stay hidden on this. */
 export function isCanvasCovering(): boolean {
 	return phase !== 'done'
 }
 
-function applyCoverMaterial(alpha: number): void {
-	if (preview === null) return
-	const fading = alpha < 0.999
-	// Fresh object every call. Sharing one MaterialInfo across setPbrMaterial
-	// blanks the canvas on mobile; this is a single plane, but the same rule.
-	Material.setPbrMaterial(preview, {
-		texture: Material.Texture.Common({
-			src: CANVAS_PREVIEW_SRC,
-			filterMode: TextureFilterMode.TFM_BILINEAR,
-			wrapMode: TextureWrapMode.TWM_CLAMP,
-		}),
-		albedoColor: Color4.create(1, 1, 1, alpha),
-		roughness: 1,
-		metallic: 0,
-		specularIntensity: 0,
-		castShadows: false,
-		transparencyMode: fading
-			? MaterialTransparencyMode.MTM_ALPHA_BLEND
-			: MaterialTransparencyMode.MTM_OPAQUE,
-	})
+function isMaskSrc(src: string): boolean {
+	return src.endsWith('canvas_mask.glb')
 }
 
-function placePreview(entity: Entity): void {
-	Transform.createOrReplace(entity, {
-		position: Vector3.create(PREVIEW_CENTER, PREVIEW_Y, PREVIEW_CENTER),
-		rotation: Quaternion.fromEulerDegrees(-90, 0, 0),
-		scale: Vector3.create(PREVIEW_SIZE, PREVIEW_SIZE, 1),
-	})
-	MeshRenderer.setPlane(entity, PREVIEW_UVS)
-	applyCoverMaterial(1)
-}
-
-function findAuthoredPreview(): Entity | null {
-	// The composite can't carry core-schema::Name through this SDK's
-	// composite compiler, so the authored plane is the only plane in the
-	// initial state. Feet highlights are boxes and are created later.
-	for (const [entity, name] of engine.getEntitiesWith(Name)) {
-		if (name.value === CANVAS_PREVIEW_NAME) return entity
-	}
-	for (const [entity, mesh] of engine.getEntitiesWith(MeshRenderer)) {
-		if (mesh.mesh?.$case === 'plane') return entity
+function findMask(): Entity | null {
+	for (const [entity, gltf] of engine.getEntitiesWith(GltfContainer)) {
+		if (typeof gltf.src === 'string' && isMaskSrc(gltf.src)) return entity
 	}
 	return null
 }
 
 /**
- * Show the board immediately. Adopts the composite entity when the
- * initial scene state already has one, so we don't stack two planes.
+ * The composite already places the mask. Spawn one only when that entity
+ * is missing, so a stale scene file still covers the floor once the
+ * script starts.
  */
 export function spawnCanvasPreview(): void {
-	if (preview !== null) return
-	const authored = findAuthoredPreview()
+	if (mask !== null) return
+	const authored = findMask()
 	if (authored !== null) {
-		preview = authored
-		placePreview(authored)
-		console.log('[Place] canvas preview adopted from scene state')
+		mask = authored
+		console.log('[Place] canvas mask adopted from scene state')
 		return
 	}
 	const entity = engine.addEntity()
-	Name.create(entity, { value: CANVAS_PREVIEW_NAME })
-	preview = entity
-	placePreview(entity)
-	console.log('[Place] canvas preview spawned (no authored plane)')
+	GltfContainer.create(entity, {
+		src: CANVAS_MASK_SRC,
+		visibleMeshesCollisionMask: 0,
+		invisibleMeshesCollisionMask: 0,
+	})
+	mask = entity
+	console.log('[Place] canvas mask spawned (not in scene state)')
 }
 
-function liveGridReady(): boolean {
+function syncTracks(): void {
+	const live = new Set<Entity>()
+	for (const [entity, gltf] of engine.getEntitiesWith(GltfContainer)) {
+		if (typeof gltf.src !== 'string' || gltf.src.length === 0) continue
+		live.add(entity)
+		const existing = tracks.get(entity)
+		if (existing) {
+			existing.src = gltf.src
+		} else {
+			tracks.set(entity, {
+				src: gltf.src,
+				retries: 0,
+				wait: 0,
+				gaveUp: false,
+				recreate: false,
+				visible: gltf.visibleMeshesCollisionMask ?? 0,
+				invisible: gltf.invisibleMeshesCollisionMask ?? 0,
+			})
+		}
+	}
+	for (const entity of [...tracks.keys()]) {
+		if (live.has(entity)) continue
+		// A retry deletes the component for one frame. Keep that record
+		// so the recreate still happens and the retry count survives.
+		if (tracks.get(entity)?.recreate) continue
+		if (entity === mask) continue
+		tracks.delete(entity)
+	}
+}
+
+function reloadGlb(entity: Entity, track: Track): void {
+	const current = GltfContainer.getOrNull(entity)
+	if (current) {
+		track.visible = current.visibleMeshesCollisionMask ?? track.visible
+		track.invisible = current.invisibleMeshesCollisionMask ?? track.invisible
+		track.src = current.src
+	}
+	GltfContainer.deleteFrom(entity)
+	track.recreate = true
+}
+
+function finishRecreate(entity: Entity, track: Track): void {
+	GltfContainer.create(entity, {
+		src: track.src,
+		visibleMeshesCollisionMask: track.visible,
+		invisibleMeshesCollisionMask: track.invisible,
+	})
+	track.recreate = false
+	console.log(`[Place] reloaded ${track.src}`)
+}
+
+/**
+ * One GLB is settled when the renderer says it finished, or when we have
+ * given up after retries / a timeout. Giving up is what stops a missing
+ * model from pinning the mask in place.
+ */
+function stepGlb(entity: Entity, track: Track, dt: number): boolean {
+	if (track.gaveUp) return true
+	if (track.recreate) {
+		finishRecreate(entity, track)
+		return false
+	}
+	const state = GltfContainerLoadingState.getOrNull(entity)
+	const current = state ? state.currentState : 0
+	if (current === GLB_FINISHED) return true
+
+	track.wait += dt
+	const failed = current === GLB_NOT_FOUND || current === GLB_ERROR
+	if (failed) {
+		if (track.retries < RETRY_LIMIT) {
+			if (track.wait < RETRY_GAP_SEC) return false
+			track.retries++
+			track.wait = 0
+			console.log(`[Place] glb ${track.src} state ${current}, retry ${track.retries}`)
+			reloadGlb(entity, track)
+			return false
+		}
+		track.gaveUp = true
+		console.log(`[Place] glb ${track.src} failed after ${track.retries} retries — mask will not wait on it`)
+		return true
+	}
+	if (track.wait >= GLB_GIVE_UP_SEC && current !== GLB_LOADING) {
+		track.gaveUp = true
+		console.log(`[Place] glb ${track.src} still state ${current} after ${GLB_GIVE_UP_SEC}s — continuing`)
+		return true
+	}
+	if (track.wait >= GLB_GIVE_UP_SEC && current === GLB_LOADING) {
+		track.gaveUp = true
+		console.log(`[Place] glb ${track.src} stuck loading — continuing`)
+		return true
+	}
+	return false
+}
+
+function glbsSettled(dt: number): boolean {
+	syncTracks()
+	let ready = true
+	for (const [entity, track] of tracks) {
+		if (!stepGlb(entity, track, dt)) ready = false
+	}
+	return ready && tracks.size > 0
+}
+
+function tilesSettled(): boolean {
 	const t = paintTelemetry()
 	return t.paintHydrated && !isApplyingHydration() && !isSpawningCanvas()
 }
 
+function applyFade(alpha: number): void {
+	if (mask === null) return
+	// Fresh material object every call. Sharing one across setPbr calls
+	// blanks meshes on mobile; this is a single override, same rule.
+	GltfNodeModifiers.createOrReplace(mask, {
+		modifiers: [{
+			path: '',
+			castShadows: false,
+			material: {
+				material: {
+					$case: 'pbr',
+					pbr: {
+						texture: Material.Texture.Common({
+							src: CANVAS_PREVIEW_SRC,
+							filterMode: TextureFilterMode.TFM_BILINEAR,
+							wrapMode: TextureWrapMode.TWM_CLAMP,
+						}),
+						albedoColor: Color4.create(1, 1, 1, alpha),
+						roughness: 1,
+						metallic: 0,
+						specularIntensity: 0,
+						castShadows: false,
+						transparencyMode: MaterialTransparencyMode.MTM_ALPHA_BLEND,
+					},
+				},
+			},
+		}],
+	})
+}
+
+function removeMask(): void {
+	if (mask === null) return
+	GltfNodeModifiers.deleteFrom(mask)
+	GltfContainer.deleteFrom(mask)
+	tracks.delete(mask)
+	console.log('[Place] canvas mask removed — live grid is showing')
+}
+
 function previewSystem(dt: number): void {
-	if (phase === 'done' || preview === null) return
+	if (phase === 'done') return
 	if (phase === 'cover') {
-		if (!liveGridReady()) return
+		const modelsReady = glbsSettled(dt)
+		const cellsReady = tilesSettled()
+		if (!modelsReady || !cellsReady || mask === null) return
 		phase = 'fade'
-		console.log('[Place] canvas preview fading into the live grid')
+		console.log('[Place] canvas mask fading — models and tiles are ready')
 	}
 	fadeT += dt
 	const u = Math.min(1, fadeT / REVEAL_SEC)
-	// Smoothstep, so the sheet doesn't pop off on the last frame.
 	const eased = u * u * (3 - 2 * u)
-	const alpha = 1 - eased
 	if (u >= 1) {
 		phase = 'done'
-		MeshRenderer.deleteFrom(preview)
-		Material.deleteFrom(preview)
-		console.log('[Place] canvas preview removed — live grid is showing')
+		removeMask()
 		return
 	}
-	applyCoverMaterial(alpha)
+	applyFade(1 - eased)
 }
 
-/** Register after the paint drain system so the ready-check sees this frame's spawn. */
+/** Register after the paint drain so the tile check sees this frame's spawn. */
 export function startCanvasPreviewReveal(): void {
 	engine.addSystem(previewSystem)
 }

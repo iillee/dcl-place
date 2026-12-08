@@ -474,6 +474,9 @@ function ensureFloorGlb(): void {
 	GltfContainer.create(floor, {
 		src: 'assets/models/tile_floor.glb',
 		visibleMeshesCollisionMask: ColliderLayer.CL_PHYSICS,
+		// No invisible-mesh collider pass. Asking for one on a file that
+		// has none has shown up as an intermittent load failure.
+		invisibleMeshesCollisionMask: 0,
 	})
 	console.log('[Place] floor GLB spawned from code (not in scene state)')
 }

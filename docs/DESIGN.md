@@ -56,13 +56,12 @@ fall — the whole social drama of r/place, native to a 3D social world.
 
 The scene is a single `assets/models/tile_floor.glb` at world origin —
 one draw call for the entire canvas floor. That GLB's center is a white
-quad, so a walk-up visitor used to see a blank sheet until paint cells
-existed. A single 1024² preview plane (authored in `main.composite`, so
-it draws before scene code runs) covers the quad immediately. Paint
-cells still spawn underneath in **two sequential phases**: painted cells
-first (from CRDT hydration), then grey unpainted cells. Both phases
-share a strict 300 addEntity/frame ceiling. When that grid is complete
-the preview fades out. See §5.
+quad. A 320×320m mask model (`canvas_mask.glb`, vertices already that
+size — a scaled primitive plane draws at 1×1 in the explorer) covers the
+whole field from the initial scene state, a few centimeters above the
+paint slabs. Paint cells still spawn underneath in **two sequential
+phases**, 300 addEntity/frame. The mask fades out only after every GLB
+has finished loading and both spawn phases are done. See §5.
 
 ---
 

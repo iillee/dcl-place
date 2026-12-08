@@ -11,6 +11,10 @@
  *   node scripts/bake-canvas-preview.mjs snapshot.png    # from a canvas PNG
  *   node scripts/bake-canvas-preview.mjs --check         # mapping self-test
  *
+ * Also rewrites assets/models/canvas_mask.glb with that PNG embedded.
+ * The mask mesh is 320×320m in its vertices. A scaled primitive plane
+ * draws at 1×1 in the explorer, which is why the mask is a GLB.
+ *
  * Snapshot layout matches the server encoder in snapshotDiscord.ts:
  *   image left  = west  (low world X)
  *   image top   = north (high world Z)
@@ -30,6 +34,7 @@ import { fileURLToPath } from 'node:url'
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), '..')
 const OUT = resolve(ROOT, 'assets/images/canvas-preview.png')
+const MASK_GLB = resolve(ROOT, 'assets/models/canvas_mask.glb')
 
 const SIZE = 1024
 const FULL = 160
@@ -221,6 +226,160 @@ function renderSnapshot(src) {
 	return rgb
 }
 
+/**
+ * Full-field mask mesh. The explorer draws a primitive plane at 1×1 even
+ * when its transform scale says 308, which is why the first deploy showed
+ * a tiny rectangle. This GLB stores the 320×320 quad in its vertices and
+ * uses the same node transform as tile_floor.glb, so it lands on the floor
+ * the floor model already uses. The texture is embedded (1024² PNG).
+ */
+function buildMaskGlb(png) {
+	const HALF = 160
+	const Z = -0.64
+	const corners = [
+		[-HALF, HALF, Z],
+		[-HALF, -HALF, Z],
+		[HALF, HALF, Z],
+		[HALF, -HALF, Z],
+	]
+	const posBytes = Buffer.alloc(48)
+	const nrmBytes = Buffer.alloc(48)
+	const uvBytes = Buffer.alloc(32)
+	for (let i = 0; i < 4; i++) {
+		const [x, y, z] = corners[i]
+		posBytes.writeFloatLE(x, i * 12)
+		posBytes.writeFloatLE(y, i * 12 + 4)
+		posBytes.writeFloatLE(z, i * 12 + 8)
+		nrmBytes.writeFloatLE(0, i * 12)
+		nrmBytes.writeFloatLE(0, i * 12 + 4)
+		nrmBytes.writeFloatLE(-1, i * 12 + 8)
+		// Same mapping the floor GLB's node uses once the loader flips X:
+		// worldX = 160 - localX, worldZ = 160 + localY. Image top is north.
+		const u = (160 - x) / 320
+		const v = 1 - (160 + y) / 320
+		uvBytes.writeFloatLE(u, i * 8)
+		uvBytes.writeFloatLE(v, i * 8 + 4)
+	}
+	// Same winding as the floor's white quad, which faces up in-world.
+	const indices = [3, 1, 0, 3, 0, 2]
+	const idxBytes = Buffer.alloc(12)
+	indices.forEach((n, i) => idxBytes.writeUInt16LE(n, i * 2))
+
+	const parts = []
+	let offset = 0
+	const views = []
+	for (const part of [posBytes, nrmBytes, uvBytes, idxBytes, png]) {
+		const pad = (4 - (offset % 4)) % 4
+		if (pad) {
+			parts.push(Buffer.alloc(pad))
+			offset += pad
+		}
+		views.push({ byteOffset: offset, byteLength: part.length })
+		parts.push(part)
+		offset += part.length
+	}
+	let bin = Buffer.concat(parts)
+	if (bin.length % 4) bin = Buffer.concat([bin, Buffer.alloc(4 - (bin.length % 4))])
+
+	const json = {
+		asset: { version: '2.0', generator: 'dcl-place bake-canvas-preview' },
+		scene: 0,
+		scenes: [{ nodes: [0] }],
+		nodes: [{
+			name: 'mask',
+			mesh: 0,
+			rotation: [0.7071068286895752, 0, 0, 0.7071068286895752],
+			translation: [-160, 0, 160],
+		}],
+		meshes: [{
+			name: 'mask',
+			primitives: [{
+				attributes: { POSITION: 0, NORMAL: 1, TEXCOORD_0: 2 },
+				indices: 3,
+				material: 0,
+			}],
+		}],
+		materials: [{
+			name: 'mask',
+			doubleSided: true,
+			pbrMetallicRoughness: {
+				baseColorFactor: [1, 1, 1, 1],
+				metallicFactor: 0,
+				roughnessFactor: 1,
+				baseColorTexture: { index: 0 },
+			},
+		}],
+		textures: [{ sampler: 0, source: 0 }],
+		samplers: [{ wrapS: 33071, wrapT: 33071, magFilter: 9729, minFilter: 9729 }],
+		images: [{ mimeType: 'image/png', bufferView: 4 }],
+		bufferViews: views.map((v, i) => ({
+			buffer: 0,
+			byteOffset: v.byteOffset,
+			byteLength: v.byteLength,
+			...(i < 4 ? { target: i === 3 ? 34963 : 34962 } : {}),
+		})),
+		accessors: [
+			{
+				bufferView: 0, componentType: 5126, count: 4, type: 'VEC3',
+				min: [-HALF, -HALF, Z], max: [HALF, HALF, Z],
+			},
+			{ bufferView: 1, componentType: 5126, count: 4, type: 'VEC3' },
+			{ bufferView: 2, componentType: 5126, count: 4, type: 'VEC2' },
+			{ bufferView: 3, componentType: 5123, count: 6, type: 'SCALAR' },
+		],
+		buffers: [{ byteLength: bin.length }],
+	}
+	let jsonBuf = Buffer.from(JSON.stringify(json))
+	if (jsonBuf.length % 4) jsonBuf = Buffer.concat([jsonBuf, Buffer.alloc(4 - (jsonBuf.length % 4), 0x20)])
+	const header = Buffer.alloc(12)
+	const total = 12 + 8 + jsonBuf.length + 8 + bin.length
+	header.writeUInt32LE(0x46546c67, 0)
+	header.writeUInt32LE(2, 4)
+	header.writeUInt32LE(total, 8)
+	const jh = Buffer.alloc(8)
+	jh.writeUInt32LE(jsonBuf.length, 0)
+	jh.writeUInt32LE(0x4e4f534a, 4)
+	const bh = Buffer.alloc(8)
+	bh.writeUInt32LE(bin.length, 0)
+	bh.writeUInt32LE(0x004e4942, 4)
+	return Buffer.concat([header, jh, jsonBuf, bh, bin])
+}
+
+function maskCoversField(glb) {
+	// Reproduce the floor GLB's node transform plus the loader's X flip
+	// and check the quad spans the 320m scene.
+	const jsonLen = glb.readUInt32LE(12)
+	const json = JSON.parse(glb.subarray(20, 20 + jsonLen).toString())
+	const binStart = 20 + jsonLen + 8
+	const bin = glb.subarray(binStart)
+	const view = json.bufferViews[0]
+	const xs = []
+	const zs = []
+	const ys = []
+	for (let i = 0; i < 4; i++) {
+		const o = view.byteOffset + i * 12
+		const x = bin.readFloatLE(o)
+		const y = bin.readFloatLE(o + 4)
+		const z = bin.readFloatLE(o + 8)
+		const rx = x
+		const ry = -z
+		const rz = y
+		const wx = -(rx - 160)
+		const wy = ry
+		const wz = rz + 160
+		xs.push(wx); ys.push(wy); zs.push(wz)
+	}
+	const min = (a) => Math.min(...a)
+	const max = (a) => Math.max(...a)
+	if (Math.abs(min(xs)) > 0.01 || Math.abs(max(xs) - 320) > 0.01) {
+		throw new Error(`mask X ${min(xs)}..${max(xs)}`)
+	}
+	if (Math.abs(min(zs)) > 0.01 || Math.abs(max(zs) - 320) > 0.01) {
+		throw new Error(`mask Z ${min(zs)}..${max(zs)}`)
+	}
+	if (min(ys) < 0.6 || max(ys) > 0.7) throw new Error(`mask Y ${min(ys)}`)
+}
+
 function selfTest() {
 	const srcRgb = new Uint8Array(FULL * FULL * 3)
 	for (let imgY = 0; imgY < FULL; imgY++) {
@@ -261,7 +420,14 @@ function selfTest() {
 	if (designed[0] !== 0x6a || designed[1] !== 0x99 || designed[2] !== 0xfc) {
 		throw new Error('north edge is not blue')
 	}
+	maskCoversField(buildMaskGlb(encodePngRgb(SIZE, SIZE, designed)))
 	console.log('bake-canvas-preview: mapping ok')
+}
+
+function writeMask(png) {
+	const glb = buildMaskGlb(png)
+	writeFileSync(MASK_GLB, glb)
+	console.log(`wrote ${MASK_GLB} (${glb.length} bytes)`)
 }
 
 const arg = process.argv[2]
@@ -271,9 +437,11 @@ if (arg === '--check') {
 	const src = decodePng(readFileSync(resolve(arg)))
 	const png = encodePngRgb(SIZE, SIZE, renderSnapshot(src))
 	writeFileSync(OUT, png)
+	writeMask(png)
 	console.log(`wrote ${OUT} (${png.length} bytes) from ${arg} (${src.w}×${src.h})`)
 } else {
 	const png = encodePngRgb(SIZE, SIZE, renderDesigned())
 	writeFileSync(OUT, png)
+	writeMask(png)
 	console.log(`wrote ${OUT} (${png.length} bytes) designed stand-in`)
 }
